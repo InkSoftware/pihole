@@ -1,0 +1,71 @@
+name: pihole
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+    compress: "true"
+
+services:
+  pihole:
+    image: pihole/pihole:2026.11.0
+    container_name: pihole
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      TZ: "${TZ:-Europe/Athens}"
+      WEBPASSWORD_FILE: webpassword
+      FTLCONF_dns_listeningMode: "all"
+      FTLCONF_webserver_port: "80"
+    secrets:
+      - webpassword
+    ports:
+      - "${PIHOLE_DNS_BIND:?PIHOLE_DNS_BIND is required}:53:53/tcp"
+      - "${PIHOLE_DNS_BIND}:53:53/udp"
+      - "${PIHOLE_DNS_BIND_V6:?PIHOLE_DNS_BIND_V6 is required}:53:53/tcp"
+      - "${PIHOLE_DNS_BIND_V6}:53:53/udp"
+    volumes:
+      - etc:/etc/pihole
+    networks:
+      - pihole
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          # noinspection ComposeUnknownValues
+          cpus: "${PIHOLE_CPU_LIMIT:-1}"
+          # noinspection ComposeUnknownValues
+          memory: "${PIHOLE_MEMORY_LIMIT:-512M}"
+          # noinspection ComposeUnknownValues
+          pids: ${PIHOLE_PIDS_LIMIT:-128}
+        reservations:
+          # noinspection ComposeUnknownValues
+          memory: "${PIHOLE_MEMORY_RESERVATION:-128M}"
+    labels:
+      - "traefik.enable=true"
+      # Web UI router (TLS comes from the websecure entrypoint's wildcard default)
+      - "traefik.http.routers.pihole.rule=Host(`${DOMAIN:?DOMAIN is required}`)"
+      - "traefik.http.routers.pihole.entrypoints=websecure"
+      - "traefik.http.routers.pihole.service=pihole"
+      - "traefik.http.routers.pihole.middlewares=pihole-ipallowlist,pihole-admin,strict-path@file"
+      # Admin UI: your own networks only. Defaults lock everyone out.
+      - "traefik.http.middlewares.pihole-ipallowlist.ipallowlist.sourcerange=${IPV4_ALLOWLIST:-127.0.0.1/32},${IPV6_ALLOWLIST:-::1/128}"
+      # The UI lives under /admin; send the bare domain there.
+      - "traefik.http.middlewares.pihole-admin.redirectregex.regex=^https://([^/]+)/?$$"
+      - "traefik.http.middlewares.pihole-admin.redirectregex.replacement=https://$${1}/admin/"
+      # Service
+      - "traefik.http.services.pihole.loadbalancer.server.port=80"
+
+networks:
+  pihole:
+    name: pihole
+    enable_ipv6: true
+
+volumes:
+  etc:
+    name: pihole_etc
+
+secrets:
+  webpassword:
+    environment: WEB_PASSWORD
